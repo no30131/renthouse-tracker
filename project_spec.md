@@ -279,11 +279,14 @@
 PROVIDERS = ["591"]   # 每日任務依序抓取的資料來源
 PROVIDER_MODULES = {"591": "app.services.crawler_private:fetch_591_listings"}
 REGION_IDS = [1, 3]   # 台北 + 新北
-KIND = "1"            # 591 房型：整層住家（排除套房/雅房/分租/共生）
+KIND = "1"            # 591 房型：1=整層住家、2=獨立套房…；多種用逗號分隔，會分開搜尋
 RENT_MAX = 30000      # 租金上限
 AREA_MIN = 25         # 25 坪以上
 PET = True
 COOK = True
+EXCLUDE_BASEMENT = True           # 地下室
+EXCLUDE_ROOFTOP_ADDITION = True   # 頂樓加蓋
+EXCLUDE_TOP_FLOOR = True          # 所在樓層＝總樓層（含 1F/1F 平房、透天）
 CRON = "0 8 * * *"    # 每天早上 8 點
 ```
 
@@ -296,7 +299,7 @@ CRAWLER_ENABLED=true
 ### 爬蟲流程
 
 1. 呼叫 `listing_provider.fetch_listings()` 取得物件清單（支援分頁）
-2. 每筆物件套用 **關鍵字過濾** → **(source, source_id) 查既有** → **geocoding（僅新物件或缺座標者）** → **新增或更新**
+2. 每筆物件套用 **條件過濾**（`filter_listings` 同一套規則）→ **(source, source_id) 查既有** → **geocoding（僅新物件或缺座標者）** → **新增或更新**
 
 ### Provider 介面 Schema
 
@@ -328,21 +331,23 @@ CRAWLER_ENABLED=true
 ### 注意事項
 - `listing_provider.py` 依 `PROVIDERS` 彙整多來源，各來源以 `source` 區分、`(source, source_id)` 去重
 - 爬蟲僅抓清單摘要資料（address 通常只有行政區），詳細地址需另爬詳情頁或手動補充
-- 亦可透過 `/api/crawler/ingest` 從本地腳本（`scripts/crawl_and_push.py`）推送資料
+### 本機抓取 → 部署端 ✅
 
-### 本機爬蟲 → 部署端（住宅 IP 方案）✅
+抓取可以在本機跑、結果推到部署端：
 
-爬蟲在部署端（機房 IP）容易被擋，可改在本機跑、結果推到部署端：
-
-1. `scheduler.collect_listings()` 依 `crawler_config` 逐縣市抓取（伺服器排程 `run_crawler()` 也共用）
-2. `services/remote_sync.RemoteBackend` 登入部署端，分批（預設 100 筆）POST `/api/crawler/ingest`；
-   部署端負責過濾、geocoding、去重存檔，所以本機不需要 Google 金鑰
-3. `remote_sync.verify_remote()` 取回部署端 `GET /api/houses`（含 `source_id`），在本機檢查未結案物件是否下架，
+1. `scheduler.collect_listings()` 依 `crawler_config` 逐縣市、逐房型抓取（伺服器排程 `run_crawler()` 也共用）。
+   591 的 `kind` 一次只認一個值，`KIND = "1,2"` 會拆成兩次搜尋
+2. `scheduler.filter_listings()` 在本機套用搜尋條件（關鍵字、行政區、樓層、坪數、寵物、開伙）。
+   部署端的 image 不含本機設定檔，條件只能在本機套
+3. `remote_sync.push_listings()` 推送過濾後的物件：`RemoteBackend` 登入部署端，分批（預設 100 筆）POST
+   `/api/crawler/ingest`；部署端只做 geocoding、去重存檔（`save_listings(apply_filters=False)`），
+   所以本機不需要 Google 金鑰
+4. `remote_sync.verify_remote()` 取回部署端 `GET /api/houses`（含 `source_id`），在本機檢查未結案物件是否下架，
    下架的以 `PATCH /api/houses/{id}` 回寫 `已下架`；檢查失敗保守視為仍在線。
    只檢查呼叫端指定來源（`sources`）且 `source_id` 格式安全的物件，**不使用部署端回傳的 url**，
-   避免部署端資料被竄改時讓本機（家用網路）去請求任意網址
-4. 部署端網址必須是 https（本機開發的 localhost 除外），且不可內嵌帳密／query／fragment，因為登入會送出帳密
-5. 本機需在 `backend/.env` 設 `BACKEND_URL`、`BACKEND_USER`、`BACKEND_PASS`；部署端保持 `CRAWLER_ENABLED=false`
+   避免部署端資料被竄改時讓本機去請求任意網址
+5. 部署端網址必須是 https（本機開發的 localhost 除外），且不可內嵌帳密／query／fragment，因為登入會送出帳密
+6. 本機需在 `backend/.env` 設 `BACKEND_URL`、`BACKEND_USER`、`BACKEND_PASS`；部署端保持 `CRAWLER_ENABLED=false`
 
 ---
 

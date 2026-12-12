@@ -221,7 +221,7 @@ async def test_verify_continues_when_one_patch_fails():
 
 @pytest.mark.asyncio
 async def test_verify_never_follows_urls_from_remote_and_skips_unknown_sources():
-    """部署端資料若被竄改，不能讓本機（家用網路）去打任意網址。"""
+    """部署端資料若被竄改，不能讓本機去打任意網址。"""
     server = FakeServer(houses=[
         house("h1", "待確認"),
         {**house("h2", "待確認", source="Manual"), "url": "http://127.0.0.1:1/"},

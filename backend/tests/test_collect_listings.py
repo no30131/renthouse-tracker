@@ -23,6 +23,7 @@ async def test_collect_listings_fetches_each_region_and_prefixes_city(monkeypatc
 
     monkeypatch.setattr(scheduler, "fetch_listings", fake_fetch)
     monkeypatch.setattr(cc, "REGION_IDS", [1, 3])
+    monkeypatch.setattr(cc, "KIND", "1")
     monkeypatch.setattr(cc, "REGION_SECTION_IDS", {3: [26]})
     monkeypatch.setattr(cc, "SECTION_IDS", [])
 

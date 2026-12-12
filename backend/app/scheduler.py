@@ -41,9 +41,69 @@ _SKIP_VERIFY_STATUSES = {"已下架", "已租定", "已放棄"}
 LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
 
 
-async def save_listings(all_listings: list[dict]) -> dict:
-    """將爬蟲結果做關鍵字過濾、geocoding、等時圈過濾後存入 DB。
-    可供排程器和外部 ingest API 共用。
+def _tags_text(item: dict) -> str:
+    raw_tags = item.get("tags") or (item.get("raw_data") or {}).get("tags") or []
+    return " ".join(
+        t.get("name") or t.get("label") or str(t) if isinstance(t, dict) else str(t)
+        for t in raw_tags
+    )
+
+
+def _meets_conditions(item: dict) -> bool:
+    title_and_tags = item.get("title", "") + " " + _tags_text(item)
+    if any(kw in title_and_tags for kw in cc.EXCLUDE_KEYWORDS):
+        return False
+
+    district = item.get("district") or ""
+    if any(d in district for d in cc.EXCLUDE_DISTRICTS):
+        return False
+
+    # 591 樓層欄位：地下室含 B；NF/NF 表示當層 == 總樓層
+    floor_str = item.get("floor") or ""
+    if cc.EXCLUDE_ROOFTOP_ADDITION and "頂樓加蓋" in floor_str:
+        return False
+    if cc.EXCLUDE_BASEMENT and "B" in floor_str.upper():
+        return False
+    _m = re.match(r"(\d+)F/(\d+)F", floor_str, re.IGNORECASE)
+    if cc.EXCLUDE_TOP_FLOOR and _m and _m.group(1) == _m.group(2):
+        return False
+
+    # 坪數、寵物、開伙沒寫（None）就保留，交由人工判斷
+    size_ping = item.get("size_ping")
+    if cc.AREA_MIN and size_ping is not None and size_ping < cc.AREA_MIN:
+        return False
+    if cc.PET and item.get("pet_friendly") is False:
+        return False
+    if cc.COOK and item.get("cooking_allowed") is False:
+        return False
+    return True
+
+
+def filter_listings(listings: list[dict]) -> tuple[list[dict], int]:
+    """依 crawler_config 的條件過濾，回傳（留下的物件, 略過筆數）。
+
+    要在有個人設定的那一端呼叫：部署端的 image 不含 crawler_config_local.py，
+    用公開版預設值過濾會丟掉本機要的物件。
+    """
+    kept: list[dict] = []
+    for item in listings:
+        if not item.get("source_id") or not _meets_conditions(item):
+            continue
+        item = dict(item)
+        # 搜尋時已要求可養寵物／可開伙，沒寫的就是符合
+        if cc.PET and item.get("pet_friendly") is None:
+            item["pet_friendly"] = True
+        if cc.COOK and item.get("cooking_allowed") is None:
+            item["cooking_allowed"] = True
+        kept.append(item)
+    return kept, len(listings) - len(kept)
+
+
+async def save_listings(all_listings: list[dict], *, apply_filters: bool = True) -> dict:
+    """將爬蟲結果做條件過濾、geocoding 後存入 DB。
+
+    伺服器排程用預設的 apply_filters=True；ingest API 收的是本機已用個人條件
+    過濾過的物件，傳 False，免得被部署端的公開版預設條件再刪一輪。
     """
     created = updated = skipped = 0
     created_entries: list[dict] = []
@@ -54,58 +114,19 @@ async def save_listings(all_listings: list[dict]) -> dict:
     try:
         for item in all_listings:
             source_id = item.get("source_id")
-            if not source_id:
+            if not source_id or (apply_filters and not _meets_conditions(item)):
                 skipped += 1
                 continue
 
             title = item.get("title", "")
-            raw_tags = item.get("tags") or (item.get("raw_data") or {}).get("tags") or []
-            tags = [
-                t.get("name") or t.get("label") or str(t) if isinstance(t, dict) else str(t)
-                for t in raw_tags
-            ]
-            title_and_tags = title + " " + " ".join(tags)
-            if any(kw in title_and_tags for kw in cc.EXCLUDE_KEYWORDS):
-                skipped += 1
-                continue
-
             # 停車：provider 未判定時，用 591 列表現成的「有車位」tag / price_has_carport 補上，
             # 再退回標題關鍵字（只用既有資料，不另爬詳情頁）
             if not item.get("parking"):
                 raw_data = item.get("raw_data") or {}
-                if any("車位" in t for t in tags) or str(raw_data.get("price_has_carport")) == "1":
+                if "車位" in _tags_text(item) or str(raw_data.get("price_has_carport")) == "1":
                     item["parking"] = "附車位"
                 else:
                     item["parking"] = parking_from_text(title)
-
-            district = item.get("district") or ""
-            if any(d in district for d in cc.EXCLUDE_DISTRICTS):
-                skipped += 1
-                continue
-
-            # 排除頂樓加蓋：591 樓層欄位含「頂樓加蓋」字串，或 NF/NF 表示當層 == 總樓層
-            floor_str = item.get("floor") or ""
-            if "頂樓加蓋" in floor_str or "B" in floor_str.upper():
-                skipped += 1
-                continue
-            _m = re.match(r"(\d+)F/(\d+)F", floor_str, re.IGNORECASE)
-            if _m and _m.group(1) == _m.group(2):
-                skipped += 1
-                continue
-
-            # 排除坪數已知且低於下限者（坪數未寫＝None 則保留，交由人工判斷）
-            size_ping = item.get("size_ping")
-            if cc.AREA_MIN and size_ping is not None and size_ping < cc.AREA_MIN:
-                skipped += 1
-                continue
-
-            # 可寵可伙：若要求，排除內文明確標「不可（False）」者（未提＝None 則保留）
-            if cc.PET and item.get("pet_friendly") is False:
-                skipped += 1
-                continue
-            if cc.COOK and item.get("cooking_allowed") is False:
-                skipped += 1
-                continue
 
             address = item.get("address", "")
             source = item.get("source", "Crawler")
@@ -181,7 +202,22 @@ async def save_listings(all_listings: list[dict]) -> dict:
     }
 
 
-_CITY_PREFIX = {1: "台北市", 2: "基隆市", 3: "新北市"}
+# 591 region_id → 縣市，用來補地址前綴
+_CITY_PREFIX = {1: "台北市", 2: "基隆市", 3: "新北市", 6: "桃園市", 15: "台南市"}
+
+_TW_CITIES = (
+    "台北市", "新北市", "桃園市", "台中市", "台南市", "高雄市", "基隆市", "新竹市", "嘉義市",
+    "新竹縣", "苗栗縣", "彰化縣", "南投縣", "雲林縣", "嘉義縣", "屏東縣", "宜蘭縣", "花蓮縣",
+    "台東縣", "澎湖縣", "金門縣", "連江縣",
+)
+_TW_CITY_PREFIXES = _TW_CITIES + tuple(c.replace("台", "臺") for c in _TW_CITIES if "台" in c)
+
+
+def _with_city(address: str, city: str) -> str:
+    """地址沒寫縣市時補上；只寫行政區的地址，geocoder 可能定位到別縣市的同名區。"""
+    if not city or not address or address.startswith(_TW_CITY_PREFIXES):
+        return address
+    return city + address
 
 
 async def collect_listings() -> list[dict]:
@@ -190,27 +226,27 @@ async def collect_listings() -> list[dict]:
     伺服器排程（run_crawler）與本機推送腳本共用。
     """
     all_listings: list[dict] = []
+    # 591 的 kind 帶 "1,2" 只會認第一個，多種類型要分開搜
+    kinds = [k.strip() for k in str(cc.KIND).split(",") if k.strip()] or [""]
     for region_id in cc.REGION_IDS:
         section_ids = cc.REGION_SECTION_IDS.get(region_id) or cc.SECTION_IDS or None
-        partial = await fetch_listings(
-            region_id=region_id,
-            section_ids=section_ids,
-            kind=cc.KIND,
-            rent_min=cc.RENT_MIN,
-            rent_max=cc.RENT_MAX,
-            area_min=cc.AREA_MIN,
-            pet=cc.PET,
-            cook=cc.COOK,
-            has_image=cc.HAS_IMAGE,
-            max_pages=cc.MAX_PAGES,
-        )
-        # 補城市前綴（地址不含縣市時，幫 geocoder 加上）
         city = _CITY_PREFIX.get(region_id, "")
-        for item in partial:
-            addr = item.get("address", "")
-            if city and addr and not addr.startswith(("台北", "新北", "基隆", "桃園")):
-                item["address"] = city + addr
-        all_listings.extend(partial)
+        for kind in kinds:
+            partial = await fetch_listings(
+                region_id=region_id,
+                section_ids=section_ids,
+                kind=kind,
+                rent_min=cc.RENT_MIN,
+                rent_max=cc.RENT_MAX,
+                area_min=cc.AREA_MIN,
+                pet=cc.PET,
+                cook=cc.COOK,
+                has_image=cc.HAS_IMAGE,
+                max_pages=cc.MAX_PAGES,
+            )
+            for item in partial:
+                item["address"] = _with_city(item.get("address", ""), city)
+            all_listings.extend(partial)
     return all_listings
 
 

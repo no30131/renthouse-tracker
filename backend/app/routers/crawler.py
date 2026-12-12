@@ -37,6 +37,9 @@ class IngestPayload(BaseModel):
 
 @router.post("/ingest", status_code=status.HTTP_200_OK)
 async def ingest_listings(payload: IngestPayload, _: User = Depends(get_current_user)):
-    """接收本地爬蟲推送的原始物件，進行過濾/geocoding/存檔。"""
-    result = await save_listings(payload.listings)
+    """接收本機爬蟲推送的物件，做去重、geocoding、存檔。
+
+    搜尋條件已在本機用個人設定過濾過；這裡不再套部署端的公開版預設條件。
+    """
+    result = await save_listings(payload.listings, apply_filters=False)
     return result

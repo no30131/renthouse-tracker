@@ -1,8 +1,7 @@
-"""本機爬蟲與部署端 backend 之間的同步。
+"""本機每日任務與部署端 backend 之間的同步。
 
-爬蟲需要住宅 IP 才不容易被擋，所以在本機跑；抓到的物件推到部署端的
-/api/crawler/ingest，由部署端做過濾、geocoding、存檔。下架檢查也在本機做，
-結果再回寫部署端。
+本機抓到的物件先用本機的搜尋條件過濾，再推到部署端的 /api/crawler/ingest，
+由部署端做 geocoding、存檔；物件狀態檢查的結果也回寫部署端。
 """
 
 import asyncio
@@ -21,6 +20,7 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _SAFE_SOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 CheckAlive = Callable[[str, str | None, str | None], Awaitable[bool]]
+FilterListings = Callable[[list[dict[str, Any]]], tuple[list[dict[str, Any]], int]]
 
 
 def _require_secure_url(base_url: str) -> str:
@@ -108,6 +108,18 @@ class RemoteBackend:
         resp.raise_for_status()
 
 
+async def push_listings(
+    backend: RemoteBackend,
+    listings: list[dict[str, Any]],
+    filter_fn: FilterListings,
+) -> dict[str, Any]:
+    """先用本機條件過濾再推送；部署端沒有本機設定，不會再過濾一次。"""
+    kept, filtered_out = filter_fn(listings)
+    result = await backend.ingest(kept)
+    result["skipped"] += filtered_out
+    return result
+
+
 def _log_entry(house: dict[str, Any]) -> dict[str, Any]:
     return {key: house.get(key) for key in ("title", "district", "size_ping", "rent_price", "source")}
 
@@ -133,7 +145,7 @@ async def verify_remote(
     """檢查部署端未結案物件是否仍在線，下架的回寫狀態。
 
     只檢查 sources 指定的來源、且 source_id 格式安全的物件；url 一律不傳給檢查函式。
-    部署端資料若被竄改，也不能讓本機（家用網路）去請求任意網址。
+    部署端資料若被竄改，也不能讓本機去請求任意網址（本機在內網，能連到部署端連不到的機器）。
     """
     skip, allowed = set(skip_statuses), set(sources)
     candidates = [h for h in await backend.list_houses() if _checkable(h, skip, allowed)]
@@ -144,7 +156,7 @@ async def verify_remote(
             try:
                 return await check_alive(house["source"], house["source_id"], None)
             except Exception as exc:
-                # 被擋或網路錯誤時無法確認，保守視為仍在線，避免誤標下架
+                # 請求失敗時無法確認，保守視為仍在線，避免誤標下架
                 logger.warning("下架檢查失敗 %s：%s", house.get("id"), exc)
                 return True
 

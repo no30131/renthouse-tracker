@@ -23,7 +23,8 @@ SECTION_IDS: list[int] = []
 # Per-region 行政區限制：{region_id: [section_id, ...]}，覆蓋 SECTION_IDS
 REGION_SECTION_IDS: dict[int, list[int]] = {}
 
-# 房屋類型："1"=整層住家（排除套房/雅房/分租/共生）
+# 房屋類型：1=整層住家、2=獨立套房、3=分租套房、4=雅房；多種用逗號分隔（例如 "1,2"），
+# 591 搜尋一次只認一個類型，每種會分開搜
 KIND = "1"
 
 # 租金範圍（0 = 不限）
@@ -46,6 +47,11 @@ EXCLUDE_KEYWORDS: list[str] = ["共生", "共享", "分租", "雅房", "套房"]
 
 # 行政區黑名單（district 欄位包含任一字串即跳過）
 EXCLUDE_DISTRICTS: list[str] = []
+
+# 樓層排除（看 591 樓層欄位，例如 "3F/5F"）
+EXCLUDE_BASEMENT = True          # 地下室（B1 等）
+EXCLUDE_ROOFTOP_ADDITION = True  # 頂樓加蓋
+EXCLUDE_TOP_FLOOR = True         # 所在樓層＝總樓層（含 1F/1F 的平房、透天）
 
 # 排程 Cron（台北時間）
 # 格式：分 時 日 月 週
