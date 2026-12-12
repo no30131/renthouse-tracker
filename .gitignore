@@ -209,3 +209,11 @@ __marimo__/
 # 私用爬蟲與驗證工具（不開源）
 backend/app/services/crawler_private.py
 backend/app/services/listing_checker.py
+backend/data/
+
+# 個人爬蟲設定（覆蓋 crawler_config.py 的預設值）
+backend/app/crawler_config_local.py
+
+terminal.md
+logs/
+scripts/

@@ -95,16 +95,28 @@ async def update_preferences(
         user.dislikes = body.dislikes
     if "company_label" in body.model_fields_set:
         user.company_label = body.company_label
-    if "company_address" in body.model_fields_set:
+    # 設定頁每次儲存都會帶上兩個地址；只有地址真的變了（或上次沒查到座標）才重打 Geocoding
+    company_unchanged = (
+        body.company_address == user.company_address and user.company_coordinates is not None
+    )
+    # 現居通勤快取 = 現居 → 公司、依各抵達時間算出；任一輸入變了就要失效
+    commute_inputs_changed = False
+    if "company_address" in body.model_fields_set and not company_unchanged:
         user.company_address = body.company_address
         if body.company_address:
             coords = await geocode(body.company_address)
             user.company_coordinates = from_shape(Point(*coords), srid=4326) if coords else None
         else:
             user.company_coordinates = None
+        commute_inputs_changed = True
     if "commute_arrival_times" in body.model_fields_set:
+        if body.commute_arrival_times != user.commute_arrival_times:
+            commute_inputs_changed = True
         user.commute_arrival_times = body.commute_arrival_times
-    if "current_address" in body.model_fields_set:
+    current_unchanged = (
+        body.current_address == user.current_address and user.current_coordinates is not None
+    )
+    if "current_address" in body.model_fields_set and not current_unchanged:
         user.current_address = body.current_address
         if body.current_address:
             result = await geocode_with_district(body.current_address)
@@ -118,7 +130,8 @@ async def update_preferences(
         else:
             user.current_coordinates = None
             user.current_district = None
-        # 地址變更時清除通勤快取
+        commute_inputs_changed = True
+    if commute_inputs_changed:
         user.current_commute_cache = None
     db.commit()
     db.refresh(user)

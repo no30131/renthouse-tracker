@@ -1,3 +1,5 @@
+# 本機開發用。port 一律綁 127.0.0.1：Docker 對外開的 port 會繞過主機防火牆，
+# 寫成 "5432:5432" 等於把資料庫開給同一個網路上的所有人。正式環境不用這份。
 services:
   db:
     image: postgis/postgis:17-3.5
@@ -8,7 +10,7 @@ services:
       POSTGRES_PASSWORD: renthouse
       POSTGRES_DB: renthouse
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +23,7 @@ services:
     build: ./backend
     container_name: renthouse_backend
     ports:
-      - "8000:8080"
+      - "127.0.0.1:8000:8080"
     env_file:
       - ./backend/.env
     environment:
@@ -38,7 +40,7 @@ services:
         VITE_API_URL: http://localhost:8000
     container_name: renthouse_frontend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:8080"
     depends_on:
       - backend
     restart: unless-stopped

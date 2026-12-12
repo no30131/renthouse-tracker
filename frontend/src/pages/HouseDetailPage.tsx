@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { openExternal, safeExternalUrl } from "../utils/safeUrl";
 
 interface House {
   id: string;
@@ -414,10 +415,10 @@ export default function HouseDetailPage() {
                   <path d="M11.5 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11.5 2.5z"/>
                 </svg>
               </button>
-              {house.url && (
+              {safeExternalUrl(house.url) && (
                 <button
                   title="開啟原網頁"
-                  onClick={() => window.open(house.url!, "_blank")}
+                  onClick={() => openExternal(house.url)}
                   style={{ width: 32, height: 32, borderRadius: 8, border: "1.5px solid var(--border)", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "var(--text-muted)", transition: "background 0.15s, border-color 0.15s" }}
                   onMouseEnter={e => { e.currentTarget.style.background = "var(--accent-xlight)"; e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.color = "var(--accent)"; }}
                   onMouseLeave={e => { e.currentTarget.style.background = "#fff"; e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.color = "var(--text-muted)"; }}

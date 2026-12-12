@@ -1,0 +1,138 @@
+name: test-publish-deploy
+
+# repo 是公開的：PR（含 fork）只跑測試、拿不到 secrets；推 image 與部署只在 push 到 main 或推版號 tag 時。
+# 條件寫在 backend/tests/test_deploy_workflow.py，改這份要一起看。
+on:
+  push:
+    branches: [main]
+    # 跟 VPS 部署腳本的白名單一致，只收 vX.Y.Z（不收 -rc 這類，否則 image 推上去了卻部署不了）
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+
+permissions:
+  contents: read
+
+# 第三方 action 釘 commit SHA：publish 有 packages:write，tag 被改寫就能換掉 VPS 會拉的 image
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # 不把 token 留在 .git/config：之後的步驟（安裝依賴、跑測試）都讀不到
+          persist-credentials: false
+      # runner 內建 pipx；uv 釘版號，Python 3.13 由 uv 依 pyproject 自動下載
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          pipx install uv==0.11.3
+          uv sync --frozen
+          uv run --frozen python -m pytest tests -q -p no:cacheprovider
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # 跟 frontend/Dockerfile 的 node image 版號保持一致，升級時兩邊一起改
+          node-version: 22
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - name: Frontend tests and build
+        working-directory: frontend
+        run: |
+          yarn install --frozen-lockfile
+          yarn test
+          yarn build
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # 網站網址不寫死在公開 repo：在 repo 的 Settings → Variables 設 PUBLIC_URL（例如 https://example.com）
+      - name: Check PUBLIC_URL
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          if [[ ! "$PUBLIC_URL" =~ ^https://[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::請在 repo 的 Settings → Variables 設定 PUBLIC_URL（https:// 開頭、結尾不加斜線）"
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # VPS 上一律釘版號（1.2.3 或 sha-xxxxxxx），回滾才有依據；前後端用同一個版號
+      - id: meta-backend
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          # repo owner 一定是小寫才能當 GHCR 路徑；GitHub 帳號名稱本來就不分大小寫
+          images: ghcr.io/${{ github.repository_owner }}/renthouse-backend
+          # 預設 latest=auto 會在推版號 tag 時多推 latest，VPS 用不到，關掉免得有人誤用
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+      - id: meta-frontend
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/renthouse-frontend
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+      # image 從 git checkout 建置：被 .gitignore 排除的私有檔、.env 都不會進 image
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: backend
+          push: true
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: frontend
+          push: true
+          # 前端與 API 同網域，網址在 build 時寫進 js，容器就能維持唯讀
+          build-args: |
+            VITE_API_URL=${{ vars.PUBLIC_URL }}
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+      # 推 v* tag 時部署 semver 版號，推 main 時部署 sha 版號
+      - id: tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: publish
+    # VPS 準備好之前先關著：在 repo 的 Settings → Variables 設 DEPLOY_ENABLED=true 才會部署
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency: deploy-production
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          TAG: ${{ needs.publish.outputs.tag }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+          # 這把金鑰在 VPS 的 authorized_keys 被 command= 綁死只能跑 deploy-renthouse.sh，
+          # 這裡送的字串只會被當成 image tag 參數
+          ssh -i ~/.ssh/deploy_key -p "$PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "deploy@$HOST" "$TAG"

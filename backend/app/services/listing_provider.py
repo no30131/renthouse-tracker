@@ -22,9 +22,34 @@
 
 排程由 scheduler.py 控制，預設停用（CRAWLER_ENABLED=false）。
 啟用前請確認符合目標平台的使用條款。
+
+資料來源（provider）由 crawler_config 設定：
+- PROVIDERS：要依序抓取的來源名稱
+- PROVIDER_MODULES：來源名稱 → "模組路徑:函式名"
+
+provider 函式需接受 fetch_listings() 的全部關鍵字參數（用不到的可用 **kwargs 吸收）。
+模組不存在（例如私有爬蟲未隨 repo 發佈）時自動略過。
 """
 
+import importlib
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def _load_provider(name: str, modules: dict[str, str]):
+    target = modules.get(name)
+    if not target:
+        logger.warning("未註冊的 provider：%s（請在 PROVIDER_MODULES 設定）", name)
+        return None
+    module_path, _, func_name = target.partition(":")
+    try:
+        module = importlib.import_module(module_path)
+    except ModuleNotFoundError:
+        logger.info("provider %s 的模組不存在，略過", name)
+        return None
+    return getattr(module, func_name)
 
 
 async def fetch_listings(
@@ -39,11 +64,9 @@ async def fetch_listings(
     has_image: bool = True,
     max_pages: int = 3,
 ) -> list[dict[str, Any]]:
-    try:
-        from app.services.crawler_private import fetch_591_listings
-    except ModuleNotFoundError:
-        return []
-    return await fetch_591_listings(
+    import app.crawler_config as cc
+
+    criteria = dict(
         region_id=region_id,
         section_ids=section_ids,
         kind=kind,
@@ -55,3 +78,10 @@ async def fetch_listings(
         has_image=has_image,
         max_pages=max_pages,
     )
+
+    results: list[dict[str, Any]] = []
+    for name in cc.PROVIDERS:
+        fetch = _load_provider(name, cc.PROVIDER_MODULES)
+        if fetch is not None:
+            results.extend(await fetch(**criteria))
+    return results

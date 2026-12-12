@@ -18,9 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column('houses', sa.Column('neighborhood', sa.String(100), nullable=True))
-    op.add_column('users', sa.Column('current_neighborhood', sa.String(100), nullable=True))
 
 
 def downgrade() -> None:
     op.drop_column('houses', 'neighborhood')
-    op.drop_column('users', 'current_neighborhood')

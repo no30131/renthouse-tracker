@@ -6,6 +6,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { api } from "../api";
 import Navbar from "../components/Navbar";
+import { buildPopupHtml, DETAIL_LINK_SELECTOR } from "../utils/isochronePopup";
 
 interface IsochroneFeature {
   type: "Feature";
@@ -48,33 +49,6 @@ function formatTime(isoString: string) {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit",
   });
-}
-
-function buildPopupHtml(house: House): string {
-  const priceHtml = house.rent_price
-    ? `<span style="font-weight:700;color:#059669;">$${house.rent_price.toLocaleString()}</span>`
-    : "";
-  const sizeHtml = house.size_ping
-    ? `<span style="color:#777;font-size:12px;">${house.size_ping} 坪</span>`
-    : "";
-  const districtHtml = house.district
-    ? `<div style="font-size:11px;color:#888;margin-bottom:5px;">${house.district}</div>`
-    : "";
-  const commuteHtml = (house.min_distance_km != null || house.min_commute_mins != null)
-    ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;padding:5px 8px;background:#f0fdf4;border-radius:6px;">
-        ${house.min_distance_km != null ? `<span style="font-size:11px;color:#059669;font-weight:600;">📍 ${house.min_distance_km.toFixed(1)} km</span>` : ""}
-        ${house.min_commute_mins != null ? `<span style="font-size:11px;color:#059669;font-weight:600;">🚗 約 ${house.min_commute_mins} 分鐘</span>` : ""}
-      </div>`
-    : "";
-  return `
-    <div style="font-family:-apple-system,sans-serif;min-width:170px;max-width:230px;">
-      <div style="font-weight:700;font-size:13px;line-height:1.3;margin-bottom:4px;color:#1a1a1a;">${house.title}</div>
-      ${districtHtml}
-      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">${priceHtml}${sizeHtml ? `&nbsp;${sizeHtml}` : ""}</div>
-      ${commuteHtml}
-      <a href="${import.meta.env.BASE_URL}houses/${house.id}" onclick="sessionStorage.setItem('iso_popup_house_id','${house.id}');return true;" style="display:block;text-align:center;padding:5px 0;background:#10B981;color:#fff;border-radius:7px;font-size:12px;font-weight:600;text-decoration:none;">查看詳情</a>
-    </div>
-  `;
 }
 
 export default function IsochronePage() {
@@ -182,7 +156,13 @@ export default function IsochronePage() {
           weight: 2,
           fillOpacity: 0.85,
         });
-        marker.bindPopup(buildPopupHtml(house), { maxWidth: 240 });
+        marker.bindPopup(buildPopupHtml(house, import.meta.env.BASE_URL), { maxWidth: 240 });
+        // 記下是從哪個 popup 進詳情頁，返回時恢復；Leaflet 每次開啟都重建內容，所以每次都要重掛
+        marker.on("popupopen", (e) => {
+          e.popup.getElement()
+            ?.querySelector(DETAIL_LINK_SELECTOR)
+            ?.addEventListener("click", () => sessionStorage.setItem("iso_popup_house_id", house.id));
+        });
         markersRef.current[house.id] = marker;
         houseLayerRef.current!.addLayer(marker);
       });

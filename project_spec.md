@@ -8,7 +8,7 @@
 ## 2. 技術堆疊 (Tech Stack)
 * **Backend Framework**: Python + FastAPI
 * **API 文件**: Swagger UI（FastAPI 內建，路徑 `/docs`）
-* **Database**: PostgreSQL + **PostGIS 擴充**（預計部署於 Zeabur）
+* **Database**: PostgreSQL + **PostGIS 擴充**（部署方式見第 10 節）
 * **ORM / Database Toolkit**: SQLAlchemy（搭配 GeoAlchemy2 處理空間欄位）
 * **DB 遷移**: Alembic
 * **Background Jobs / Crawler Integration**: 使用 APScheduler（AsyncIOScheduler）定期執行排程抓取，透過可插拔的 `listing_provider` 介面取得物件資料；亦支援透過 `/api/crawler/ingest` 接收外部推送。
@@ -16,6 +16,10 @@
 * **Frontend**: React + Vite + TypeScript（含登入、設定、物件管理、等時圈地圖、實價登錄查詢等完整頁面）
 * **套件管理（後端）**: uv
 * **套件管理（前端）**: yarn
+* **測試**: 後端 `cd backend && uv run python -m pytest tests`（不連資料庫）；前端 `cd frontend && yarn test`（Node 內建 `node --test`，不另裝框架）
+* **本機開發 compose**: `docker-compose.yml` 只給本機用，port 一律綁 `127.0.0.1`（Docker 對外開的 port 會繞過防火牆，有測試把關）
+* **Migration**: 部署端每次啟動都會在空資料庫或既有資料庫上跑 `alembic upgrade head`；
+  `tests/test_migrations_fresh_db.py` 會照 revision 順序模擬空資料庫，同一欄位被加兩次、刪不存在的欄位都會失敗
 
 ---
 
@@ -78,7 +82,9 @@
     * `id`: UUID
     * `source`: String (Manual, Crawler, FB_Group)
     * `source_id`: String NULLABLE (爬蟲來源的原始 ID，用於去重)
-    * `url`: String NULLABLE (物件來源連結)
+    * `url`: String NULLABLE (物件來源連結；只收絕對路徑的 http／https，見 `app/url_safety.py`。
+      手動新增／編輯填不合格網址回 422；ingest 推來的不合格網址只丟掉網址、物件照存。
+      前端打開前再用 `utils/safeUrl.ts` 檢查一次，並以 `noopener` 開新分頁)
     * `title`: String (物件名稱)
     * `address`: String (詳細地址)
     * `district`: String NULLABLE (行政區，例如：台北市中山區)
@@ -89,6 +95,7 @@
     * `management_fee`: Integer NULLABLE
     * `pet_friendly`: Boolean NULLABLE
     * `cooking_allowed`: Boolean NULLABLE
+    * `parking`: String(20) NULLABLE (停車判斷：「附車位」/「路邊可停」/ NULL。provider 可自行判定；未判定時由列表 tags／price_has_carport 判附車位、再退回標題關鍵字（`services/parking.py`）。前端列表以標題前綴 `(附車位)` 顯示並可篩選)
     * `status`: String (active / rented / dismissed / 待確認，手動新增預設 active，爬蟲預設 待確認)
     * `user_rating`: Integer NULLABLE (個人評分，範圍 1–10)
     * `notes`: Text NULLABLE (個人備忘)
@@ -169,7 +176,7 @@
 ### 物件管理 (Houses)
 | Method | Path | 說明 | 狀態 |
 |--------|------|------|------|
-| GET | `/api/houses` | 列出物件（支援篩選：`status`, `district`, `min_rent`, `max_rent`, `pet_friendly`）| ✅ |
+| GET | `/api/houses` | 列出物件（支援篩選：`status`, `district`, `min_rent`, `max_rent`, `pet_friendly`；回傳含 `source_id` 供本機下架檢查）| ✅ |
 | POST | `/api/houses` | 手動新增物件（觸發 Geocoding + 通勤計算）| ✅ |
 | POST | `/api/houses/scrape` | 貼入 URL，自動解析並回傳預填欄位（591 使用 Playwright 渲染頁面，從 DOM 提取完整欄位；其他網站使用 OG/Meta 降級）| ✅ |
 | GET | `/api/houses/{id}` | 取得物件詳情（含通勤記錄）| ✅ |
@@ -218,6 +225,12 @@
 
 1. **Google Geocoding API**: 將文字地址轉為經緯度座標（手動建檔與爬蟲資料皆需）。✅
 2. **Google Maps Routes API**: 用於精準計算物件到公司的汽/機車通勤時間（含出發時間參數）。✅
+
+**Google API 呼叫節流原則**（兩支都按次計費）✅：
+* 爬蟲存檔只對「新物件」或「既有物件沒有座標」geocode；既有物件就算地址不同也沿用原座標（爬蟲地址多半只到行政區）；同一批次相同地址只查一次（查不到也不重試）。
+* `POST /api/houses/{id}/geocode` 遇到已有座標且有行政區的物件直接沿用，只重算通勤（缺行政區才查，順便補 district）。
+* `PUT /api/preferences` 地址沒變且已有座標時不重新 geocode；現居通勤快取只在現居地址、公司地址或抵達時間有變時才清除。
+* 前端「全部重算」排除 已租定／已放棄／已下架 的物件。
 3. **Mapbox Isochrone API（或 TravelTime API）**: 用於取得公司周邊 30 分鐘車程的多邊形範圍 (GeoJSON)。✅
 4. **CWA（中央氣象署）或 Open-Meteo API**: 取得行政區層級的歷史濕度與降雨資料。✅（使用 Open-Meteo Archive API，無需 Key）
 5. **物件資料來源**：透過可插拔的 `listing_provider` 介面取得物件清單，以 APScheduler 定期執行；亦支援 `/api/crawler/ingest` Webhook 接收外部推送。✅
@@ -247,22 +260,31 @@
 
 | 元件 | 路徑 |
 |------|------|
-| 物件資料 Provider 介面 | `backend/app/services/listing_provider.py` |
+| 物件資料 Provider 介面（多來源彙整） | `backend/app/services/listing_provider.py` |
+| 591 Provider（Playwright，不隨 repo 發佈） | `backend/app/services/crawler_private.py` |
+| 停車關鍵字判斷 | `backend/app/services/parking.py` |
 | APScheduler 排程器 | `backend/app/scheduler.py` |
 | 手動觸發 / 狀態查詢 API | `backend/app/routers/crawler.py` |
 
+`listing_provider.fetch_listings()` 會依 `crawler_config.PROVIDERS` 清單依序抓取所有來源並合併，
+再交由 `save_listings()` 統一過濾去重。各來源在 `PROVIDER_MODULES` 註冊為 `"模組路徑:函式名"`，
+模組不存在時自動略過；provider 若已附經緯度（`coordinates`），會直接沿用、跳過 Google Geocoding。
+
 ### 搜尋條件設定
 
-直接修改 `backend/app/crawler_config.py`：
+`backend/app/crawler_config.py` 是範例預設值；個人條件寫在 `backend/app/crawler_config_local.py`
+（已被 .gitignore 排除），同名變數會覆蓋預設值：
 
 ```python
+PROVIDERS = ["591"]   # 每日任務依序抓取的資料來源
+PROVIDER_MODULES = {"591": "app.services.crawler_private:fetch_591_listings"}
 REGION_IDS = [1, 3]   # 台北 + 新北
-KIND = "1"            # 整層住家（排除套房/雅房/分租/共生）
-RENT_MAX = 25000      # 租金上限
-AREA_MIN = 30         # 30 坪以上
+KIND = "1"            # 591 房型：整層住家（排除套房/雅房/分租/共生）
+RENT_MAX = 30000      # 租金上限
+AREA_MIN = 25         # 25 坪以上
 PET = True
 COOK = True
-CRON = "0 8 * * 1,3,5"  # 一三五早上 8 點
+CRON = "0 8 * * *"    # 每天早上 8 點
 ```
 
 ### `.env` 只需設定開關
@@ -274,7 +296,7 @@ CRAWLER_ENABLED=true
 ### 爬蟲流程
 
 1. 呼叫 `listing_provider.fetch_listings()` 取得物件清單（支援分頁）
-2. 每筆物件套用 **關鍵字過濾** → **geocoding** → **(source, source_id) 去重** → **新增或更新**
+2. 每筆物件套用 **關鍵字過濾** → **(source, source_id) 查既有** → **geocoding（僅新物件或缺座標者）** → **新增或更新**
 
 ### Provider 介面 Schema
 
@@ -304,7 +326,40 @@ CRAWLER_ENABLED=true
 | POST | `/api/crawler/ingest` | 接收外部推送的物件清單（本地爬蟲 + Webhook 共用）|
 
 ### 注意事項
-- `listing_provider.py` 預設為空實作，需自行依目標平台實作 `fetch_listings()`
+- `listing_provider.py` 依 `PROVIDERS` 彙整多來源，各來源以 `source` 區分、`(source, source_id)` 去重
 - 爬蟲僅抓清單摘要資料（address 通常只有行政區），詳細地址需另爬詳情頁或手動補充
 - 亦可透過 `/api/crawler/ingest` 從本地腳本（`scripts/crawl_and_push.py`）推送資料
+
+### 本機爬蟲 → 部署端（住宅 IP 方案）✅
+
+爬蟲在部署端（機房 IP）容易被擋，可改在本機跑、結果推到部署端：
+
+1. `scheduler.collect_listings()` 依 `crawler_config` 逐縣市抓取（伺服器排程 `run_crawler()` 也共用）
+2. `services/remote_sync.RemoteBackend` 登入部署端，分批（預設 100 筆）POST `/api/crawler/ingest`；
+   部署端負責過濾、geocoding、去重存檔，所以本機不需要 Google 金鑰
+3. `remote_sync.verify_remote()` 取回部署端 `GET /api/houses`（含 `source_id`），在本機檢查未結案物件是否下架，
+   下架的以 `PATCH /api/houses/{id}` 回寫 `已下架`；檢查失敗保守視為仍在線。
+   只檢查呼叫端指定來源（`sources`）且 `source_id` 格式安全的物件，**不使用部署端回傳的 url**，
+   避免部署端資料被竄改時讓本機（家用網路）去請求任意網址
+4. 部署端網址必須是 https（本機開發的 localhost 除外），且不可內嵌帳密／query／fragment，因為登入會送出帳密
+5. 本機需在 `backend/.env` 設 `BACKEND_URL`、`BACKEND_USER`、`BACKEND_PASS`；部署端保持 `CRAWLER_ENABLED=false`
+
+---
+
+## 10. 部署（Docker image＋GitHub Actions）
+
+`.github/workflows/deploy-vps.yml`：PR 只跑測試；push 到 main（或推 `vX.Y.Z` tag）才建 image 推到 GHCR，
+`DEPLOY_ENABLED=true` 時再 SSH 到主機部署。安全條件由 `backend/tests/test_deploy_workflow.py` 把關。
+
+- **Image**：`ghcr.io/<repo owner>/renthouse-backend`、`renthouse-frontend`，前後端同一個版號（`sha-xxxxxxx` 或 `X.Y.Z`），不推 `latest`。
+  從 git checkout 建置，被 `.gitignore` 排除的私有檔與 `.env` 不會進 image
+- **前端網址**：前後端同網域，由反向代理把 `/api/*` 轉給後端、其餘給前端。
+  網址在 build 時寫進 js（repo Variables 的 `PUBLIC_URL`），不寫死在 repo；
+  本機 `docker-compose.yml` 沒給網址時用 `__API_URL__` 佔位，前端容器啟動時由 `docker-entrypoint.d/40-api-url.sh` 換掉
+- **前端容器**：`nginx-unprivileged`（uid 101、聽 8080），`/assets/` 長快取（檔名帶 hash）、其餘 `no-cache`，可設成唯讀
+- **後端容器**：啟動時先跑 `alembic upgrade head`；只寫 `/tmp`（uv 快取、Chromium），可用非 root、唯讀執行
+  （需設 `HOME=/tmp`、`UV_NO_SYNC=1`、`UV_CACHE_DIR=/tmp/uv-cache`）
+- **Repo 設定**：Variables `PUBLIC_URL`、`DEPLOY_ENABLED`；Secrets `DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS`、`DEPLOY_HOST`、`DEPLOY_PORT`（選填）。
+  SSH 金鑰在主機端應以 `command=` 綁死只能執行部署腳本，CI 送出的字串只有 image tag
+- 主機端的 compose、反向代理與部署腳本不在這個 repo
 

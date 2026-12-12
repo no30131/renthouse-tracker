@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # External APIs
     GOOGLE_API_KEY: str
     MAPBOX_TOKEN: str
+    # 選填：provider 若用 Gemini 做內文分類時才需要
+    GEMINI_API_KEY: str = ""
 
     # Webhook
     WEBHOOK_SECRET: str

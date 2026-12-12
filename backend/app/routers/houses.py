@@ -1,11 +1,11 @@
 import asyncio
 import uuid
 from datetime import datetime, time
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from geoalchemy2.shape import from_shape, to_shape
-from pydantic import BaseModel, HttpUrl
+from pydantic import AfterValidator, BaseModel, HttpUrl
 from shapely.geometry import Point
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -20,16 +20,20 @@ from app.services.commute import get_commute as calculate_commute
 from app.services.forecast import fetch_forecast
 from app.services.geocoding import extract_district, geocode_with_district
 from app.services.scraper import scrape_url
+from app.url_safety import clean_listing_url
 
 router = APIRouter(prefix="/api/houses", tags=["Houses"])
 
 
 # ---------- Schemas ----------
 
+ListingUrl = Annotated[Optional[str], AfterValidator(clean_listing_url)]
+
+
 class HouseCreate(BaseModel):
     source: str = "Manual"
     source_id: Optional[str] = None
-    url: Optional[str] = None
+    url: ListingUrl = None
     title: str
     address: str
     district: Optional[str] = None
@@ -53,7 +57,7 @@ class HouseUpdate(BaseModel):
     title: Optional[str] = None
     address: Optional[str] = None
     district: Optional[str] = None
-    url: Optional[str] = None
+    url: ListingUrl = None
     rent_price: Optional[int] = None
     size_ping: Optional[float] = None
     floor: Optional[str] = None
@@ -69,6 +73,7 @@ class HouseUpdate(BaseModel):
 class HouseResponse(BaseModel):
     id: uuid.UUID
     source: str
+    source_id: Optional[str] = None
     title: str
     address: str
     district: Optional[str]
@@ -276,20 +281,25 @@ async def geocode_house(
     if not house:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="House not found")
 
-    # Geocoding
-    coords = await geocode_with_district(house.address)
-    if not coords:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": "Google Geocoding API 找不到此地址", "address": house.address},
-        )
+    # 已有座標就沿用（改地址時 update_house 會清掉座標），避免「全部重算」對每筆都重打 Geocoding；
+    # 缺行政區的才查，順便補上 district
+    if house.coordinates is not None and house.district:
+        existing_pt = to_shape(house.coordinates)
+        lng, lat, district = existing_pt.x, existing_pt.y, house.district
+    else:
+        coords = await geocode_with_district(house.address)
+        if not coords:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"message": "Google Geocoding API 找不到此地址", "address": house.address},
+            )
 
-    lng, lat, district = coords
-    house.coordinates = from_shape(Point(lng, lat), srid=4326)
-    if district and not house.district:
-        house.district = district
-    db.commit()
-    db.refresh(house)
+        lng, lat, district = coords
+        house.coordinates = from_shape(Point(lng, lat), srid=4326)
+        if district and not house.district:
+            house.district = district
+        db.commit()
+        db.refresh(house)
 
     # 通勤計算（若無公司座標則跳過）
     commute_results = []

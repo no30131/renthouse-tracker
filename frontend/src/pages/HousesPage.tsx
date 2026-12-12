@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import Navbar from "../components/Navbar";
+import { openExternal, safeExternalUrl } from "../utils/safeUrl";
 
 interface House {
   id: string;
@@ -34,6 +35,13 @@ const STATUS_BADGE: Record<string, string> = {
   已放棄: "badge-muted",
   已下架: "badge-muted",
 };
+
+// 已結案的物件不必算通勤；「全部重算」每筆都會打 Google Routes（抵達時間數 × 2 種交通方式），要排除
+const RECALC_SKIP_STATUSES = new Set(["已租定", "已放棄", "已下架"]);
+
+function needsRecalc(h: House): boolean {
+  return h.min_distance_km == null && !RECALC_SKIP_STATUSES.has(h.status);
+}
 
 // 將 DB 原始 status 值轉成顯示文字（正規化舊的 active 值）
 const STATUS_LABEL: Record<string, string> = {
@@ -249,7 +257,7 @@ export default function HousesPage() {
   }
 
   async function handleRecalcAll() {
-    const missing = houses.filter((h) => h.min_distance_km == null);
+    const missing = houses.filter(needsRecalc);
     if (missing.length === 0) return;
     setRecalcingAll(true);
     const ids = missing.map((h) => h.id);
@@ -559,7 +567,7 @@ export default function HousesPage() {
                 {verifying ? "驗證中…" : verifyResult ? `${verifyResult.marked_offline} 筆下架` : "驗證下架"}
               </button>
               )}
-              {houses.some((h) => h.min_distance_km == null) && (
+              {houses.some(needsRecalc) && (
                 <button
                   onClick={handleRecalcAll}
                   disabled={recalcingAll}
@@ -584,7 +592,7 @@ export default function HousesPage() {
                   </svg>
                   {recalcingAll
                     ? `重算中… (${recalcingIds.size} 筆剩餘)`
-                    : `全部重算 (${houses.filter((h) => h.min_distance_km == null).length} 筆)`}
+                    : `全部重算 (${houses.filter(needsRecalc).length} 筆)`}
                 </button>
               )}
               {(sortKeys.length > 0 || selectedDistricts.length > 0 || selectedStatuses.length > 0 || selectedParking.length > 0) && (
@@ -896,10 +904,10 @@ export default function HousesPage() {
                                 <path d="M11.5 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11.5 2.5z"/>
                               </svg>
                             </button>
-                            {h.url && (
+                            {safeExternalUrl(h.url) && (
                               <button
                                 title="開啟網頁"
-                                onClick={() => window.open(h.url!, "_blank")}
+                                onClick={() => openExternal(h.url)}
                                 style={{ width: 32, height: 32, borderRadius: 8, border: "1.5px solid var(--border)", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "var(--text-muted)", transition: "background 0.15s, border-color 0.15s" }}
                                 onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = "var(--accent-xlight)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--accent)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--accent)"; }}
                                 onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = "#fff"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--border)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--text-muted)"; }}

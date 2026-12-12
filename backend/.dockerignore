@@ -1,0 +1,16 @@
+# CI 從 git checkout 建置，這些本來就不在；這份是防本機 build 時把密鑰、
+# 本機虛擬環境（macOS 的 .venv 會蓋掉 image 裡 uv sync 建好的）、快取與 log 打包進 image
+.env
+.env.*
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+logs
+data
+# 與 .gitignore 同步的私有檔：本機 build 的 image 不小心 push 上去也不會帶出去。
+# 只寫 .gitignore 已經公開的檔名；其他私有檔要靠「從 git 匯出的乾淨目錄建置」
+app/crawler_config_local.py
+app/services/crawler_private.py
+app/services/listing_checker.py
+scripts
