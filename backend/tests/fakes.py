@@ -39,6 +39,18 @@ class _Query:
                 return False
         return True
 
+    def order_by(self, *exprs):
+        # 只支援 Model.col / Model.col.desc()：依欄位排序，後面的條件先排（穩定排序）
+        for expr in reversed(exprs):
+            column = getattr(expr, "element", expr)
+            desc = getattr(getattr(expr, "modifier", None), "__name__", "") == "desc_op"
+            self._rows = sorted(self._rows, key=lambda r: getattr(r, column.key), reverse=desc)
+        return self
+
+    def limit(self, n: int):
+        self._rows = self._rows[:n]
+        return self
+
     def first(self):
         return next((r for r in self._rows if self._match(r)), None)
 

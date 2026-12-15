@@ -8,9 +8,8 @@ APScheduler 排程模組
 import asyncio
 import logging
 import re
+import uuid
 from datetime import datetime, timezone
-from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -24,6 +23,7 @@ from app.models.house import House
 from app.models.user import User
 from app.services.listing_provider import fetch_listings
 from app.services.geocoding import geocode
+from app.services.import_runs import MAX_ENTRIES, ImportRunCreate, build_import_run
 from app.services.parking import parking_from_text
 from app.url_safety import safe_url_or_none
 
@@ -38,7 +38,6 @@ crawler_status: dict = {
 
 _COMPARE_FIELDS = ["title", "rent_price", "address", "parking"]
 _SKIP_VERIFY_STATUSES = {"已下架", "已租定", "已放棄"}
-LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
 
 
 def _tags_text(item: dict) -> str:
@@ -161,6 +160,8 @@ async def save_listings(all_listings: list[dict], *, apply_filters: bool = True)
                     updated_entries.append(_house_log_entry(existing))
             else:
                 house = House(
+                    # 明確給 id，匯入紀錄才一定帶得到 house_id，不靠資料庫寫入後回填
+                    id=uuid.uuid4(),
                     source=source,
                     source_id=source_id,
                     status="待確認",
@@ -305,8 +306,9 @@ async def run_verification() -> dict:
 
 
 def _house_log_entry(house: House) -> dict:
-    """擷取寫 log 需要的欄位（行政區／坪數／金額／來源／標題）。"""
+    """匯入紀錄要的欄位：當下的標題／行政區／坪數／租金／來源，加上 id 供網站連到詳情頁。"""
     return {
+        "house_id": str(house.id) if house.id else None,
         "title": house.title,
         "district": house.district,
         "size_ping": house.size_ping,
@@ -315,43 +317,47 @@ def _house_log_entry(house: House) -> dict:
     }
 
 
-def _format_log_entry(item: dict) -> str:
-    district = item.get("district") or "-"
-    size_ping = item.get("size_ping")
-    size_str = f"{size_ping}坪" if size_ping is not None else "-"
-    rent_price = item.get("rent_price")
-    price_str = f"${rent_price:,}" if rent_price is not None else "-"
-    source = item.get("source") or "-"
-    return f"[{district}｜{size_str}｜{price_str}｜{source}] {item.get('title', '')}"
+def import_run_payload(
+    crawl_result: dict, verify_result: dict, *, fetched: int | None = None
+) -> ImportRunCreate:
+    """把一次每日任務的結果整理成匯入紀錄（本機每日任務與伺服器排程共用）。
 
-
-def _write_daily_log(crawl_result: dict, verify_result: dict) -> Path:
-    """將本次爬蟲+驗證結果寫入 backend/logs/YYYYMMDD.md。"""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    today = datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y%m%d")
-    path = LOG_DIR / f"{today}.md"
-
-    def _section(title: str, items: list[dict]) -> list[str]:
-        lines = [f"## {title}"]
-        lines += [f"- {_format_log_entry(item)}" for item in items] if items else ["- (無)"]
-        lines.append("")
-        return lines
-
-    lines = [f"# {today} 每日爬蟲報告", ""]
-    lines += _section("新增物件", crawl_result.get("created_titles") or [])
-    lines += _section("更新物件", crawl_result.get("updated_titles") or [])
-    lines += _section("已下架物件", verify_result.get("offline_titles") or [])
-
-    path.write_text("\n".join(lines), encoding="utf-8")
-    logger.info("每日報告已寫入 %s", path)
-    return path
+    物件此時已經存進資料庫，清單超過上限就依新增、更新、下架的順序截掉後面的，紀錄照樣保存。
+    """
+    lists = {
+        "created": crawl_result.get("created_titles") or [],
+        "updated": crawl_result.get("updated_titles") or [],
+        "offline": verify_result.get("offline_titles") or [],
+    }
+    room = MAX_ENTRIES
+    for key, entries in lists.items():
+        if len(entries) > room:
+            logger.warning("匯入紀錄的%s清單有 %d 筆，超過上限只保留 %d 筆", key, len(entries), room)
+        lists[key] = entries[:room]
+        room -= len(lists[key])
+    return ImportRunCreate(
+        fetched=fetched,
+        skipped=crawl_result.get("skipped"),
+        checked=verify_result.get("checked"),
+        **lists,
+    )
 
 
 async def run_daily_job() -> dict:
-    """每日定時任務：跑爬蟲 → 驗證下架 → 寫入當日 log。"""
+    """每日定時任務：跑爬蟲 → 驗證下架 → 存一筆匯入紀錄（容器檔案系統唯讀，不寫檔）。"""
     crawl_result = await run_crawler()
     verify_result = await run_verification()
-    _write_daily_log(crawl_result, verify_result)
+    # 失敗或因上一次還在跑而略過時，清單是空的；存成紀錄會看起來像「這次沒有變動」，所以不存。
+    # 失敗原因已寫在 log 與 /api/crawler/status。
+    if "error" in crawl_result or crawl_result.get("skipped") is True:
+        logger.warning("本次爬蟲沒有正常完成，不寫匯入紀錄")
+        return {"crawl": crawl_result, "verify": verify_result}
+    db: Session = SessionLocal()
+    try:
+        db.add(build_import_run(import_run_payload(crawl_result, verify_result)))
+        db.commit()
+    finally:
+        db.close()
     return {"crawl": crawl_result, "verify": verify_result}
 
 
@@ -376,7 +382,7 @@ def create_scheduler() -> AsyncIOScheduler:
             timezone="Asia/Taipei",
         ),
         id="listing_crawler",
-        name="租屋物件每日排程（爬蟲＋驗證下架＋寫log）",
+        name="租屋物件每日排程（爬蟲＋驗證下架＋寫匯入紀錄）",
         replace_existing=True,
         misfire_grace_time=60 * 10,
     )

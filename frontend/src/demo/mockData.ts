@@ -325,6 +325,38 @@ export const MOCK_ISOCHRONE = {
   ],
 };
 
+export const MOCK_IMPORT_RUNS = [
+  {
+    id: "demo-run-2",
+    ran_at: "2026-01-16T04:00:00Z",
+    fetched: 42,
+    skipped: 3,
+    checked: 40,
+    created: [
+      { house_id: "demo-house-004", title: "中山區北歐風格局 新裝潢", district: "中山區", size_ping: 12, rent_price: 22000, source: "demo" },
+    ],
+    updated: [
+      { house_id: "demo-house-002", title: "大安區溫馨套房 有陽台", district: "大安區", size_ping: 8, rent_price: 16500, source: "demo" },
+    ],
+    offline: [
+      { house_id: "demo-house-005", title: "文山區舊公寓 環境幽靜", district: "文山區", size_ping: 6, rent_price: 11000, source: "demo" },
+    ],
+  },
+  {
+    id: "demo-run-1",
+    ran_at: "2026-01-15T04:00:00Z",
+    fetched: 40,
+    skipped: 5,
+    checked: 38,
+    created: [
+      { house_id: "demo-house-001", title: "信義區精裝兩房 近捷運", district: "信義區", size_ping: 14, rent_price: 28000, source: "demo" },
+      { house_id: "demo-house-003", title: "松山區一房一廳 近捷運", district: "松山區", size_ping: 11, rent_price: 19800, source: "demo" },
+    ],
+    updated: [],
+    offline: [],
+  },
+];
+
 export const DEMO_SCRAPE_URL = "https://rent.591.com.tw/20xxxxxxx";
 
 export const MOCK_SCRAPE_RESULT = {

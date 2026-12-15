@@ -152,6 +152,16 @@
     * `started_at`: Timestamp NULLABLE
     * `finished_at`: Timestamp NULLABLE
 
+* **`ImportRuns`**（`import_runs`，每日任務的匯入紀錄）✅
+    * `id`: String (UUID)
+    * `ran_at`: Timestamp（含時區；有索引，列表依此新到舊）
+    * `fetched`: Integer NULLABLE（抓到幾筆；部署端自己的排程不知道過濾前的數量，留空）
+    * `skipped`: Integer NULLABLE（不符條件略過幾筆）
+    * `checked`: Integer NULLABLE（下架檢查了幾筆）
+    * `created` / `updated` / `offline`: JSONB 陣列，每筆 `{house_id, title, district, size_ping, rent_price, source}`；
+      `house_id` 可為 null（對不到物件時前端只顯示文字、不給連結）
+    * `created_at`: Timestamp
+
 ---
 
 ## 6. API 端點規劃 (API Endpoints)
@@ -219,6 +229,12 @@
 | GET | `/api/crawler/status` | 查詢爬蟲最近執行時間與結果（需 JWT）| ✅ |
 | POST | `/api/crawler/ingest` | 接收外部推送的物件清單（需 JWT）| ✅ |
 
+### 匯入紀錄 (ImportRuns)
+| Method | Path | 說明 | 狀態 |
+|--------|------|------|------|
+| POST | `/api/import-runs` | 寫入一次每日任務的結果（需 JWT；新增＋更新＋下架合計最多 2000 筆，計數與數值有上限，字串不可含 NUL，`ran_at` 不得晚於現在 1 小時以上）| ✅ |
+| GET | `/api/import-runs?limit=30` | 依執行時間新到舊列出（需 JWT；`limit` 1–50，預設 30）| ✅ |
+
 ---
 
 ## 7. 外部 API 與服務 (External Services)
@@ -249,6 +265,7 @@
 | `/preferences` | PreferencesPage（公司地址＋願望清單＋不滿清單） | ✅ |
 | `/isochrone` | IsochronePage（Leaflet 地圖＋重新生成＋物件座標標記＋popup 含詳情連結） | ✅ |
 | `/real-price` | RealPricePage（縣市＋路段查詢，買賣/租賃折線圖＋統計表，首次觸發政府資料下載） | ✅ |
+| `/import-runs` | ImportRunsPage（最近 30 次每日任務：筆數摘要＋新增／更新／下架物件，可點進物件詳情；手機版導覽列可左右滑動） | ✅ |
 
 ---
 
@@ -348,6 +365,11 @@ CRAWLER_ENABLED=true
    避免部署端資料被竄改時讓本機去請求任意網址
 5. 部署端網址必須是 https（本機開發的 localhost 除外），且不可內嵌帳密／query／fragment，因為登入會送出帳密
 6. 本機需在 `backend/.env` 設 `BACKEND_URL`、`BACKEND_USER`、`BACKEND_PASS`；部署端保持 `CRAWLER_ENABLED=false`
+7. 每次任務結束以 `scheduler.import_run_payload()` 組出匯入紀錄，`RemoteBackend.record_run()` POST 到
+   `/api/import-runs`，網站「匯入紀錄」頁登入後可看。紀錄只存在部署端資料庫，不寫本機檔案；
+   部署端自己的排程（`run_daily_job`）也是直接寫進同一張表，但爬蟲失敗或因上一次還在跑而略過時不寫，
+   避免空紀錄看起來像「沒有變動」。清單合計超過 2000 筆時截斷後照樣保存（物件已入庫，紀錄不整筆丟掉）。
+   新物件建立時明確給 UUID，紀錄裡才一定帶得到 `house_id`
 
 ---
 

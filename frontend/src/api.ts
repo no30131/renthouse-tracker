@@ -10,6 +10,7 @@ import {
   MOCK_ISOCHRONE,
   MOCK_REAL_PRICE,
   MOCK_SCRAPE_RESULT,
+  MOCK_IMPORT_RUNS,
 } from "./demo/mockData";
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
@@ -52,6 +53,9 @@ function getDemoData(url: string): unknown {
 
   // Isochrone
   if (url === "/api/isochrone") return MOCK_ISOCHRONE;
+
+  // Import runs
+  if (url === "/api/import-runs") return MOCK_IMPORT_RUNS;
 
   // Preferences
   if (url === "/api/preferences") return MOCK_PREFERENCES;

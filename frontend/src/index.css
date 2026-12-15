@@ -315,9 +315,18 @@ select.field-input option { background: #fff; color: var(--text); }
   .nav-wrapper {
     padding: 0 16px;
   }
+  /* 按鈕數量超過窄螢幕寬度時改成左右滑動，避免最右邊的「登出」被擠出畫面點不到 */
   .nav-wrapper .header-actions {
     gap: 8px !important;
     flex-wrap: nowrap;
+    min-width: 0;
+    margin-left: 8px;
+    overflow-x: auto;
+    padding: 6px 0;
+    scrollbar-width: none;
+  }
+  .nav-wrapper .header-actions::-webkit-scrollbar {
+    display: none;
   }
   .nav-wrapper .btn-primary,
   .nav-wrapper .btn-outline {

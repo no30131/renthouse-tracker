@@ -18,7 +18,7 @@ A personal rental property evaluation and management tool. Integrates commute ti
 - **Current vs. new comparison**: Side-by-side view of climate and commute data to quickly evaluate the benefits of moving
 - **Climate data**: Fetches annual average humidity and rainy days per district from Open-Meteo, cached in DB to avoid redundant requests
 - **Real price registry**: Downloads government CSV data to query buy/rent price trends per square meter over the past 10 years by street
-- **Auto crawler**: APScheduler-based scheduled scraping with isochrone filtering and deduplication; also supports external data push via Webhook
+- **Auto crawler**: APScheduler-based scheduled scraping with isochrone filtering and deduplication; also supports external data push via Webhook. Each run's new, updated and offline listings are shown on the login-only Import Runs page
 
 ---
 
@@ -223,7 +223,7 @@ Also feel free to check out my YouTube channel 🎬 [Melody's Flow](https://www.
 - **現居 vs 新物件比較**：左右並列顯示氣候與通勤，快速評估搬遷效益
 - **氣候資料**：Open-Meteo 取得行政區年均濕度與降雨天數，快取於 DB 避免重複請求
 - **實價登錄查詢**：下載政府 CSV，查詢路段近 10 年買賣/租賃每坪單價走勢
-- **自動爬蟲**：APScheduler 定期執行排程抓取，套用等時圈過濾與去重後自動存入 DB；亦支援透過 Webhook 接收外部推送
+- **自動爬蟲**：APScheduler 定期執行排程抓取，套用等時圈過濾與去重後自動存入 DB；亦支援透過 Webhook 接收外部推送。每次執行新增、更新、下架的物件可在登入後的「匯入紀錄」頁查看
 
 ---
 

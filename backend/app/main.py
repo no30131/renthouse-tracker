@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import auth, climate, commute, crawler, houses, isochrone, preferences, real_price
+from app.routers import (
+    auth, climate, commute, crawler, houses, import_runs, isochrone, preferences, real_price,
+)
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ app.include_router(isochrone.router)
 app.include_router(climate.router)
 app.include_router(real_price.router)
 app.include_router(crawler.router)
+app.include_router(import_runs.router)
 
 
 @app.get("/health")

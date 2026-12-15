@@ -11,7 +11,7 @@ import app.services.listing_provider as lp
 
 # 公開 repo 裡的 services 模組；其餘都視為本機私有，測試時一律擋掉
 PUBLIC_SERVICES = {
-    "air_quality", "climate", "commute", "forecast", "geocoding", "isochrone",
+    "air_quality", "climate", "commute", "forecast", "geocoding", "import_runs", "isochrone",
     "listing_provider", "parking", "real_price", "remote_sync", "scraper",
 }
 

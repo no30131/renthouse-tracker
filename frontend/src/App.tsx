@@ -7,6 +7,7 @@ import HouseDetailPage from "./pages/HouseDetailPage";
 import PreferencesPage from "./pages/PreferencesPage";
 import IsochronePage from "./pages/IsochronePage";
 import RealPricePage from "./pages/RealPricePage";
+import ImportRunsPage from "./pages/ImportRunsPage";
 import "./App.css";
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
@@ -117,6 +118,14 @@ export default function App() {
               element={
                 <RequireAuth>
                   <RealPricePage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/import-runs"
+              element={
+                <RequireAuth>
+                  <ImportRunsPage />
                 </RequireAuth>
               }
             />

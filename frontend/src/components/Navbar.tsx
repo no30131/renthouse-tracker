@@ -16,6 +16,7 @@ export default function Navbar() {
     { label: "物件列表", path: "/" },
     { label: "等時圈", path: "/isochrone" },
     { label: "實價登錄", path: "/real-price" },
+    { label: "匯入紀錄", path: "/import-runs" },
     { label: "設定", path: "/preferences" },
   ];
 

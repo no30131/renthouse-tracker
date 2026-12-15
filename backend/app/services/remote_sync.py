@@ -94,6 +94,13 @@ class RemoteBackend:
                 total[key].extend(part.get(key) or [])
         return total
 
+    async def record_run(self, run: dict[str, Any]) -> None:
+        """存一筆匯入紀錄到部署端（網站的「匯入紀錄」頁看得到）。"""
+        resp = await self._client.post(
+            f"{self.base_url}/api/import-runs", json=run, headers=await self._headers()
+        )
+        resp.raise_for_status()
+
     async def list_houses(self) -> list[dict[str, Any]]:
         resp = await self._client.get(f"{self.base_url}/api/houses", headers=await self._headers())
         resp.raise_for_status()
@@ -121,7 +128,9 @@ async def push_listings(
 
 
 def _log_entry(house: dict[str, Any]) -> dict[str, Any]:
-    return {key: house.get(key) for key in ("title", "district", "size_ping", "rent_price", "source")}
+    entry = {key: house.get(key) for key in ("title", "district", "size_ping", "rent_price", "source")}
+    entry["house_id"] = house.get("id")
+    return entry
 
 
 def _checkable(house: dict[str, Any], skip: set[str], sources: set[str]) -> bool:
